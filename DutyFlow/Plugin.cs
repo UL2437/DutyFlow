@@ -44,7 +44,7 @@ public sealed class Plugin : PluginBase
         }
         catch (Exception ex) { Warning = "读取配置失败，请检查 plan.json 和备份。"+ex.Message; }
         services.AddSettingsPage<DutyPage>();
-        services.AddComponent<DutyComponent>();
+        services.AddComponent<DutyComponent, DutyComponentEditor>();
         services.AddNotificationProvider<DutyNotice>();
         AppBase.Current.AppStarted += (_,_) => Dispatcher.UIThread.Post(() =>
         {
@@ -102,31 +102,3 @@ public sealed class DutyNotice : NotificationProviderBase
             factory: x => { x.Duration = TimeSpan.FromSeconds(10); x.IsSpeechEnabled = false; })
     });
 }
-
-[ComponentInfo("1d3aefcf-5bca-478c-b8c1-4fc13bb99ae6","今日值日生","lucide(\ue0ff)","按有效值日天数自动更新")]
-public sealed class DutyComponent : ComponentBase
-{
-    readonly TextBlock text = new() { VerticalAlignment = VerticalAlignment.Center };
-    readonly Border badge = new() { CornerRadius=new Avalonia.CornerRadius(5), VerticalAlignment=VerticalAlignment.Center };
-    public DutyComponent()
-    {
-        badge.Child = text;
-        Content = badge;
-        AttachedToVisualTree += (_,_) => { Plugin.Changed += Refresh; Refresh(); };
-        DetachedFromVisualTree += (_,_) => Plugin.Changed -= Refresh;
-        Refresh();
-    }
-    void Refresh()
-    {
-        var p = Plugin.Current;
-        var d = DateOnly.FromDateTime(DateTime.Today);
-        var rest=p.Names.Length>0 && d>=p.Start && p.Rest(d);
-        badge.Background=rest ? DutyPage.Accent : null;
-        badge.Padding=rest ? new Avalonia.Thickness(6,1) : default;
-        if (rest) text.Foreground=DutyPage.Ink;
-        else text.ClearValue(ForegroundProperty);
-        text.Text = p.Names.Length == 0 ? "请在「值日轮班」中导入名单" :
-            d < p.Start ? $"值日从 {p.Start:M月d日} 开始" : p.Rest(d) ? "今日免值日" : "值日  "+p.Label(d);
-    }
-}
-

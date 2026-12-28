@@ -87,5 +87,21 @@ using (var zip=new ZipArchive(stream,ZipArchiveMode.Create,true))
 stream.Position=0;
 Parse(Roster.Read(stream,"a.xlsx"),"小华|小明");
 Check(Holidays.Ranges.Where(x=>x.Year==2026).Sum(x=>x.To-x.From+1)==33 && Holidays.Ranges.Where(x=>x.Year==2027).Sum(x=>x.To-x.From+1)==29,"holiday source totals");
+var standard=new DisplayOptions();
+Check(standard.Format(plan,start).Single()==new DisplayLine("值日","甲、乙"),"original appearance");
+var both=standard with {Mode=DisplayMode.Both, ShowIndex=true, Title="今日", NextTitle="下组", Separator=" / "};
+var view=both.Format(pause with { Indices=new(){[start.AddDays(4)]=5} },start);
+Check(view[0]==new DisplayLine("今日","1·甲 / 2·乙"),"label and order");
+Check(view[1]==new DisplayLine("下组 1月6日","5·戊 / 1·甲"),"next skips holidays and wraps");
+Check(both.Format(plan,start.AddDays(1))[0].Rest,"rest highlight");
+Check((both with {Rest=RestMode.Hide}).Format(plan,start.AddDays(1)).Length==0,"rest hidden");
+Check((both with {Rest=RestMode.Next}).Format(plan,start.AddDays(1)).Single().Text=="3·丙 / 4·丁","rest preview");
+Check((standard with {RestText="不用打扫"}).Format(plan,start.AddDays(1)).Single().Text=="不用打扫","custom rest");
+Check((standard with {Title="",Separator=""}).Format(plan,start).Single()==new DisplayLine("","甲乙"),"compact");
+Check((both with {Mode=DisplayMode.Next}).Format(plan,start.AddDays(-3)).Single().Text=="1·甲 / 2·乙","future start");
+Check(standard.Format(new Plan(),start).Single().Text.Contains("导入名单"),"empty plan");
+var widget=new DutyComponentSettings {Options=both};
+Check(JsonSerializer.Deserialize<DutyComponentSettings>(JsonSerializer.Serialize(widget))!.Options==both,"widget persistence");
+Check(new DutyComponentSettings().Options==standard,"independent instance");
 Console.WriteLine($"Passed {passed} assertions");
 
