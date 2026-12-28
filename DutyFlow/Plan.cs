@@ -1,0 +1,95 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace DutyFlow;
+
+public sealed record Plan
+{
+    public string[] Names { get; init; } = [];
+    public int Count { get; init; } = 2;
+    public DateOnly Start { get; init; } = DateOnly.FromDateTime(DateTime.Today);
+    public HashSet<DayOfWeek> Weekly { get; init; } = [DayOfWeek.Sunday];
+    public HashSet<DateOnly> Off { get; init; } = [];
+    public HashSet<DateOnly> On { get; init; } = [];
+    // 从指定日期起，第一位值日生对应的名单序号（从 1 开始）。
+    public Dictionary<DateOnly,int> Indices { get; init; } = [];
+    public bool Enabled { get; init; }
+    public TimeOnly[] Times { get; init; } = [new(7, 20), new(17, 30)];
+
+    public bool Rest(DateOnly d) => Off.Contains(d) || (Weekly.Contains(d.DayOfWeek) && !On.Contains(d));
+
+    // 只计算 [起始日, 当天) 内有效天数。整周、零散天、例外日期分别计数。
+    public int Elapsed(DateOnly d)
+    {
+        if (d <= Start) return 0;
+        int days = d.DayNumber - Start.DayNumber;
+        int result = days / 7 * (7 - Weekly.Count);
+        for (int i = 0; i < days % 7; i++)
+            if (!Weekly.Contains(Start.AddDays(i).DayOfWeek)) result++;
+        result -= Off.Count(x => Start <= x && x < d && !Weekly.Contains(x.DayOfWeek));
+        result += On.Count(x => Start <= x && x < d && Weekly.Contains(x.DayOfWeek));
+        return result;
+    }
+
+    public int FirstIndex(DateOnly d)
+    {
+        if (Names.Length == 0 || d < Start || Rest(d)) return 0;
+        var anchor = Start;
+        int first = 1;
+        foreach (var (date,index) in Indices)
+        {
+            if (date < anchor || date > d) continue;
+            anchor = date;
+            first = index;
+        }
+        // 休息日没有消耗名额，因此在休息日指定的序号会顺延。
+        long passed = Elapsed(d) - Elapsed(anchor);
+        return (int)((first - 1 + passed * Count) % Names.Length) + 1;
+    }
+
+    public string[] People(DateOnly d)
+    {
+        int offset = FirstIndex(d) - 1;
+        if (offset < 0) return [];
+        return Enumerable.Range(0, Count).Select(i => Names[(offset + i) % Names.Length]).ToArray();
+    }
+
+    public string Label(DateOnly d) => d < Start ? "尚未开始" : Rest(d) ? "休息" :
+        Names.Length == 0 ? "请先导入名单" : string.Join("、", People(d));
+
+    public void Validate()
+    {
+        if (Names.Length == 0 || Names.Any(string.IsNullOrWhiteSpace)) throw new FormatException("请先填入名单。");
+        if (Count < 1 || Count > Names.Length) throw new FormatException("每天人数应在 1 到名单人数之间。");
+        foreach (var (date,index) in Indices)
+            if (index < 1 || index > Names.Length)
+                throw new FormatException($"{date:yyyy-MM-dd} 的索引应为 1 至 {Names.Length}，请修改或恢复自动。");
+        if (Weekly.Count >= 7 || Weekly.Any(x => !Enum.IsDefined(x))) throw new FormatException("每周至少保留一个值日时间。");
+        if (Off.Overlaps(On)) throw new FormatException("同一天不能同时放假和补课。");
+        if (Enabled && Times.Length == 0) throw new FormatException("请设置至少一个提醒时间。");
+    }
+
+    public static TimeOnly[] ParseTimes(string text) =>
+        Regex.Split(text.Trim().Replace('：', ':'), @"[\s,，、;；]+").Where(x => x.Length > 0)
+        .Select(x => TimeOnly.TryParseExact(x, "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)
+            ? t : throw new FormatException($"时间「{x}」无效，请使用 07:20 这样的格式。"))
+        .Distinct().Order().ToArray();
+
+    public string? Due(DateTime now)
+    {
+        var day = DateOnly.FromDateTime(now);
+        if (!Enabled || !Times.Contains(new TimeOnly(now.Hour, now.Minute)) || People(day).Length == 0) return null;
+        return now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
+    }
+}
+
+internal static class Holidays
+{
+    // 国务院办公厅公布的放假调休区间，仅供勾选。调休上班日不强制学校补课。
+    public static readonly (int Year, string Name, int Month, int From, int To)[] Ranges = [
+        (2026,"元旦",1,1,3), (2026,"春节",2,15,23), (2026,"清明",4,4,6),
+        (2026,"劳动节",5,1,5), (2026,"端午",6,19,21), (2026,"中秋",9,25,27), (2026,"国庆",10,1,7),
+        (2027,"元旦",1,1,3), (2027,"春节",2,5,13), (2027,"清明",4,3,5),
+        (2027,"劳动节",5,1,5), (2027,"端午",6,9,9), (2027,"中秋",9,15,15), (2027,"国庆",10,1,7)
+    ];
+}

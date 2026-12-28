@@ -1,0 +1,8 @@
+bin/
+obj/
+cipx/
+.vs/
+.idea/
+*.user
+plan.json*
+last.txt
