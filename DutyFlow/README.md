@@ -1,6 +1,22 @@
+![值日轮班 · DutyFlow](https://raw.githubusercontent.com/UL2437/DutyFlow/main/Preview/DutyFlow-banner.png)
+
 # 值日轮班
 
-适用于 ClassIsland 2.1.0.1。粘贴名单，选好每天人数和起始日，就能自动排班。金色底的日期为休息日，不占名额、不自动提醒。周末补课可以单独指定。
+粘贴班级名单，设置每天人数和起始日，ClassIsland 就会自动排班。临时需要调整顺序时，直接输入名单序号。休息日不占名额，也不自动提醒。
+
+[下载正式版](https://github.com/UL2437/DutyFlow/releases/latest/download/DutyFlow.cipx) · [查看源代码](https://github.com/UL2437/DutyFlow)
+
+## 界面预览
+
+| 每日轮换与七天安排 | 主界面组件与下次值日 |
+| --- | --- |
+| ![每日轮换](https://raw.githubusercontent.com/UL2437/DutyFlow/main/Preview/weekly.png) | ![组件设置](https://raw.githubusercontent.com/UL2437/DutyFlow/main/Preview/widget.png) |
+
+## 1.4.0.0 功能预览
+
+| 查看日期、安排临时值日 | 对照农历选择假期 |
+| --- | --- |
+| ![日期与临时名单](https://raw.githubusercontent.com/UL2437/DutyFlow/main/Preview/calendar.png) | ![节假日与农历](https://raw.githubusercontent.com/UL2437/DutyFlow/main/Preview/holidays.png) |
 
 ## 第一次使用
 
