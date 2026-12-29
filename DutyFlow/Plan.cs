@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace DutyFlow;
+
+public sealed record DutyIndex(DateOnly Date, int Position);
 
 public sealed record Plan
 {
@@ -11,8 +14,7 @@ public sealed record Plan
     public HashSet<DayOfWeek> Weekly { get; init; } = [DayOfWeek.Sunday];
     public HashSet<DateOnly> Off { get; init; } = [];
     public HashSet<DateOnly> On { get; init; } = [];
-    // 从指定日期起，第一位值日生对应的名单序号（从 1 开始）。
-    public Dictionary<DateOnly,int> Indices { get; init; } = [];
+    public DutyIndex? Anchor { get; init; }
     // 临时名单按姓名保存，不随普通名单的插入、重排而改变。
     public Dictionary<DateOnly,string[]> Temporary { get; init; } = [];
     public bool ShowLunar { get; init; } = true;
@@ -21,6 +23,26 @@ public sealed record Plan
 
     public bool Rest(DateOnly d) => Off.Contains(d) || (Weekly.Contains(d.DayOfWeek) && !On.Contains(d));
     public bool IsTemporary(DateOnly d) => d>=Start && !Rest(d) && Temporary.ContainsKey(d);
+
+    public static Plan Read(string json, DateOnly today, out bool multiple)
+    {
+        using var doc=JsonDocument.Parse(json);
+        var plan=doc.RootElement.Deserialize<Plan>() ?? throw new FormatException("无法读取排班配置。");
+        multiple=false;
+        if (doc.RootElement.TryGetProperty("Indices",out var legacy))
+        {
+            var entries=legacy.Deserialize<Dictionary<DateOnly,int>>() ?? [];
+            multiple=entries.Count>1;
+            if (plan.Anchor==null)
+            {
+                var choices=entries.Where(x=>x.Key>=plan.Start && x.Value>=1 && x.Value<=plan.Names.Length)
+                    .Select(x=>new DutyIndex(x.Key,x.Value)).OrderBy(x=>x.Date).ToArray();
+                plan=plan with { Anchor=choices.LastOrDefault(x=>x.Date<=today) ?? choices.FirstOrDefault() };
+            }
+        }
+        plan.Validate();
+        return plan;
+    }
 
     // 只计算 [起始日, 当天) 内有效天数。整周、零散天、例外日期分别计数。
     public int Elapsed(DateOnly d)
@@ -41,11 +63,10 @@ public sealed record Plan
         if (Names.Length == 0 || d < Start || Rest(d) || IsTemporary(d)) return 0;
         var anchor = Start;
         int first = 1;
-        foreach (var (date,index) in Indices)
+        if (Anchor is { } entry && entry.Date>=Start && entry.Date<=d)
         {
-            if (date < anchor || date > d) continue;
-            anchor = date;
-            first = index;
+            anchor=entry.Date;
+            first=entry.Position;
         }
         // 休息日没有消耗名额，因此在休息日指定的序号会顺延。
         long passed = Elapsed(d) - Elapsed(anchor);
@@ -70,9 +91,8 @@ public sealed record Plan
         foreach (var (date,people) in Temporary)
             if (people is not { Length: > 0 } || people.Any(string.IsNullOrWhiteSpace))
                 throw new FormatException($"{date:yyyy-MM-dd} 的临时名单为空。");
-        foreach (var (date,index) in Indices)
-            if (index < 1 || index > Names.Length)
-                throw new FormatException($"{date:yyyy-MM-dd} 的索引应为 1 至 {Names.Length}，请修改或恢复自动。");
+        if (Anchor is { } entry && (entry.Position < 1 || entry.Position > Names.Length))
+            throw new FormatException($"{entry.Date:yyyy-MM-dd} 的索引应为 1 至 {Names.Length}，请修改或恢复自动。");
         if (Weekly.Count >= 7 || Weekly.Any(x => !Enum.IsDefined(x))) throw new FormatException("每周至少保留一个值日时间。");
         if (Off.Overlaps(On)) throw new FormatException("同一天不能同时放假和补课。");
         if (Enabled && Times.Length == 0) throw new FormatException("请设置至少一个提醒时间。");

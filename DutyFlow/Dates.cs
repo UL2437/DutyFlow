@@ -20,6 +20,16 @@ public sealed partial class DutyPage
     readonly WrapPanel changedDates=new();
     DateOnly selected=Today;
     bool loadingDay;
+    readonly Dictionary<DateOnly,TextBlock> monthNames=new();
+
+    void RefreshMonthNames(Plan? p)
+    {
+        foreach (var (day,label) in monthNames)
+        {
+            label.Text=IsRest(day) ? "休息" : p==null || day<p.Start ? "" : string.Join("\n",p.People(day));
+            label.IsVisible=label.Text.Length>0;
+        }
+    }
 
     Dictionary<DateOnly,string[]> TemporaryNames()
     {
@@ -140,15 +150,21 @@ public sealed partial class DutyPage
     void DrawMonth()
     {
         month.Children.Clear();
-        // 开关保留在固定容器中，翻页时只替换日期格。
-        var grid=new UniformGrid { Columns=7 };
-        foreach(var w in Week) grid.Children.Add(new TextBlock { Text=w, HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(3) });
-        for(int j=0;j<((int)viewed.DayOfWeek+6)%7;j++) grid.Children.Add(new Border());
+        monthNames.Clear();
+        var grid=new Grid { ColumnDefinitions=new("*,*,*,*,*,*,*") };
+        var offset=((int)viewed.DayOfWeek+6)%7;
+        grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        for (int j=0;j<7;j++)
+        {
+            var header=new TextBlock { Text=Week[j], HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(3) };
+            Grid.SetColumn(header,j);
+            grid.Children.Add(header);
+        }
         for(int i=0;i<DateTime.DaysInMonth(viewed.Year,viewed.Month);i++)
         {
             var d=viewed.AddDays(i);
             bool rest=IsRest(d);
-            string suffix=rest ? " 休" : temporary.ContainsKey(d) ? " 临" : on.Contains(d) ? " 补" : "";
+            string suffix=rest ? "" : temporary.ContainsKey(d) ? " 临" : on.Contains(d) ? " 补" : "";
             var b=Btn("",()=>SelectDay(d));
             var number=Txt($"{d.Day}"+suffix,14,d==selected || d==Today);
             number.HorizontalAlignment=HorizontalAlignment.Center;
@@ -161,7 +177,15 @@ public sealed partial class DutyPage
                 if (rest) sub.Foreground=Ink;
                 cell.Children.Add(sub);
             }
+            var names=Txt("",12,true);
+            names.TextAlignment=TextAlignment.Center;
+            names.Margin=new Thickness(1,2,1,0);
+            if(rest) names.Foreground=Ink;
+            cell.Children.Add(names);
+            monthNames.Add(d,names);
             b.HorizontalAlignment=HorizontalAlignment.Stretch;
+            b.VerticalAlignment=VerticalAlignment.Stretch;
+            b.VerticalContentAlignment=VerticalAlignment.Stretch;
             b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             b.Padding=default; b.Margin=new Thickness(2); b.MinWidth=0;
             b.BorderThickness=default;
@@ -170,6 +194,10 @@ public sealed partial class DutyPage
                 Background=rest ? Accent : temporary.ContainsKey(d) ? Brush.Parse("#4457B8AC") : null,
                 BorderThickness=new Thickness(2), BorderBrush=d==selected ? (rest ? Ink : Accent) : null };
             ToolTip.SetTip(b,$"{d:yyyy-MM-dd}"+(UseLunar ? "  "+Lunar.Label(d,true) : ""));
+            var row=1+(offset+i)/7;
+            if(row==grid.RowDefinitions.Count) grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Grid.SetRow(b,row);
+            Grid.SetColumn(b,(offset+i)%7);
             grid.Children.Add(b);
         }
         month.Children.Add(grid);

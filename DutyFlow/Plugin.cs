@@ -36,9 +36,17 @@ public sealed class Plugin : PluginBase
         {
             if (File.Exists(SettingsFile))
             {
-                var plan = JsonSerializer.Deserialize<Plan>(File.ReadAllText(SettingsFile))!;
-                plan.Validate();
+                var plan = Plan.Read(File.ReadAllText(SettingsFile),Today,out var multiple);
                 Current = plan;
+                if (multiple)
+                {
+                    var backup=SettingsFile+".before-single-index-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+".bak";
+                    File.Copy(SettingsFile,backup);
+                    Save(plan);
+                    MigrationMessage=plan.Anchor is { } a
+                        ? $"旧版多条索引已备份，保留 {a.Date:yyyy-MM-dd} 第 {a.Position} 位。"
+                        : "旧版索引已备份，没有有效索引，使用自动轮换。";
+                }
             }
             if (File.Exists(StampFile)) last = File.ReadAllText(StampFile);
         }
@@ -56,6 +64,7 @@ public sealed class Plugin : PluginBase
         AppBase.Current.AppStopping += (_,_) => timer?.Stop();
     }
 
+    internal static string MigrationMessage { get; private set; } = "";
     internal static void Save(Plan p)
     {
         p.Validate();
@@ -67,6 +76,7 @@ public sealed class Plugin : PluginBase
         else File.Move(tmp,SettingsFile);
         Current = p;
         Warning = "";
+        MigrationMessage = "";
         Changed?.Invoke();
     }
 
