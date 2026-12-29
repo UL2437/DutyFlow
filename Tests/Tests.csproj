@@ -6,6 +6,6 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../DutyFlow/Plan.cs;../DutyFlow/Roster.cs;../DutyFlow/Display.cs" />
+    <Compile Include="../DutyFlow/Plan.cs;../DutyFlow/Roster.cs;../DutyFlow/Display.cs;../DutyFlow/Lunar.cs" />
   </ItemGroup>
 </Project>

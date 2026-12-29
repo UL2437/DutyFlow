@@ -13,10 +13,14 @@ public sealed record Plan
     public HashSet<DateOnly> On { get; init; } = [];
     // 从指定日期起，第一位值日生对应的名单序号（从 1 开始）。
     public Dictionary<DateOnly,int> Indices { get; init; } = [];
+    // 临时名单按姓名保存，不随普通名单的插入、重排而改变。
+    public Dictionary<DateOnly,string[]> Temporary { get; init; } = [];
+    public bool ShowLunar { get; init; } = true;
     public bool Enabled { get; init; }
     public TimeOnly[] Times { get; init; } = [new(7, 20), new(17, 30)];
 
     public bool Rest(DateOnly d) => Off.Contains(d) || (Weekly.Contains(d.DayOfWeek) && !On.Contains(d));
+    public bool IsTemporary(DateOnly d) => d>=Start && !Rest(d) && Temporary.ContainsKey(d);
 
     // 只计算 [起始日, 当天) 内有效天数。整周、零散天、例外日期分别计数。
     public int Elapsed(DateOnly d)
@@ -28,12 +32,13 @@ public sealed record Plan
             if (!Weekly.Contains(Start.AddDays(i).DayOfWeek)) result++;
         result -= Off.Count(x => Start <= x && x < d && !Weekly.Contains(x.DayOfWeek));
         result += On.Count(x => Start <= x && x < d && Weekly.Contains(x.DayOfWeek));
+        result -= Temporary.Keys.Count(x => Start <= x && x < d && !Rest(x));
         return result;
     }
 
     public int FirstIndex(DateOnly d)
     {
-        if (Names.Length == 0 || d < Start || Rest(d)) return 0;
+        if (Names.Length == 0 || d < Start || Rest(d) || IsTemporary(d)) return 0;
         var anchor = Start;
         int first = 1;
         foreach (var (date,index) in Indices)
@@ -49,18 +54,22 @@ public sealed record Plan
 
     public string[] People(DateOnly d)
     {
+        if (IsTemporary(d)) return [..Temporary[d]];
         int offset = FirstIndex(d) - 1;
         if (offset < 0) return [];
         return Enumerable.Range(0, Count).Select(i => Names[(offset + i) % Names.Length]).ToArray();
     }
 
     public string Label(DateOnly d) => d < Start ? "尚未开始" : Rest(d) ? "休息" :
-        Names.Length == 0 ? "请先导入名单" : string.Join("、", People(d));
+        Names.Length == 0 ? "请先导入名单" : (IsTemporary(d) ? "临时 · " : "")+string.Join("、", People(d));
 
     public void Validate()
     {
         if (Names.Length == 0 || Names.Any(string.IsNullOrWhiteSpace)) throw new FormatException("请先填入名单。");
         if (Count < 1 || Count > Names.Length) throw new FormatException("每天人数应在 1 到名单人数之间。");
+        foreach (var (date,people) in Temporary)
+            if (people is not { Length: > 0 } || people.Any(string.IsNullOrWhiteSpace))
+                throw new FormatException($"{date:yyyy-MM-dd} 的临时名单为空。");
         foreach (var (date,index) in Indices)
             if (index < 1 || index > Names.Length)
                 throw new FormatException($"{date:yyyy-MM-dd} 的索引应为 1 至 {Names.Length}，请修改或恢复自动。");

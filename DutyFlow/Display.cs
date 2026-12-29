@@ -51,9 +51,10 @@ public sealed record DisplayOptions
     DisplayLine Names(Plan p, DateOnly day, bool next)
     {
         var first=p.FirstIndex(day);
-        var people=p.People(day).Select((name,i)=>ShowIndex
+        var people=p.People(day).Select((name,i)=>ShowIndex && first>0
             ? $"{(first-1+i)%p.Names.Length+1}·{name}" : name);
         string title=(next ? NextTitle : Title)?.Trim() ?? "";
+        if (p.IsTemporary(day)) title=(title+" 临时").Trim();
         if (ShowDate || next) title=(title+" "+day.ToString("M月d日")).Trim();
         return new(title,string.Join(Separator,people));
     }

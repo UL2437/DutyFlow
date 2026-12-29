@@ -103,5 +103,39 @@ Check(standard.Format(new Plan(),start).Single().Text.Contains("导入名单"),"
 var widget=new DutyComponentSettings {Options=both};
 Check(JsonSerializer.Deserialize<DutyComponentSettings>(JsonSerializer.Serialize(widget))!.Options==both,"widget persistence");
 Check(new DutyComponentSettings().Options==standard,"independent instance");
+var special=plan with {Temporary=new(){[start]=["小林","小许","小方"],[start.AddDays(2)]=["小陈"]}};
+Day(special,0,"小林小许小方"); Day(special,1,""); Day(special,2,"小陈"); Day(special,3,"甲乙"); Day(special,4,"丙丁");
+Check(special.FirstIndex(start)==0,"temporary has no roster number");
+Check(special.Due(new DateTime(2027,1,2,7,20,0))!=null,"temporary alarm");
+Check(both.Format(special,start)[1]==new DisplayLine("下组 临时 1月4日","小陈"),"temporary preview without fake index");
+var closed=special with {Off=[start]};
+Day(closed,0,""); Day(closed,3,"甲乙");
+Check(closed.Due(new DateTime(2027,1,2,7,20,0))==null,"rest cancels temporary alarm");
+var sub=plan with {On=[start.AddDays(1)],Temporary=new(){[start.AddDays(1)]=["小杨"]}};
+Day(sub,1,"小杨"); Day(sub,2,"丙丁");
+Day(sub with {On=[]},2,"丙丁");
+Day(special with {Indices=new(){[start]=4}},3,"丁戊");
+Day(special with {Indices=new(){[start.AddDays(3)]=5}},3,"戊甲");
+var saved=JsonSerializer.Deserialize<Plan>(JsonSerializer.Serialize(special with {ShowLunar=false}))!;
+Check(!saved.ShowLunar,"lunar preference");
+Day(saved,0,"小林小许小方"); Day(saved,3,"甲乙");
+saved.Temporary.Clear(); Day(saved,2,"丙丁");
+Check(Lunar.Label(new(2027,2,6),true)=="正月初一","new year");
+Check(Lunar.Label(new(2027,2,5),true)=="腊月廿九","new year eve");
+Check(Lunar.Label(new(2025,7,25),true)=="闰六月初一","leap month");
+Check(Lunar.Label(new(2025,10,6),true)=="八月十五","after leap month");
+Check(Lunar.Label(new(2027,2,20))=="十五","short lunar");
+Check(Lunar.Label(DateOnly.MinValue)=="" && Lunar.Label(DateOnly.MaxValue)=="","lunar limits");
+var randomPlan=plan with {Off=[],On=[],Temporary=[]};
+int consumed=0;
+for(int i=0;i<1400;i++)
+{
+    var date=start.AddDays(i);
+    if (i%17==0) randomPlan.Off.Add(date);
+    else if (i%13==0) randomPlan.On.Add(date);
+    if (i%5==0) randomPlan.Temporary[date]=["临时"];
+    Check(randomPlan.Elapsed(date)==consumed,"interleaved dates");
+    if (!randomPlan.Rest(date) && !randomPlan.Temporary.ContainsKey(date)) consumed++;
+}
 Console.WriteLine($"Passed {passed} assertions");
 

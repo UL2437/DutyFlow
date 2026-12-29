@@ -11,7 +11,7 @@ using static Avalonia.Layout.HorizontalAlignment;
 namespace DutyFlow;
 
 [SettingsPageInfo("local.dutyflow.settings","值日轮班","\uECD1","\uECD1")]
-public sealed class DutyPage : SettingsPageBase
+public sealed partial class DutyPage : SettingsPageBase
 {
     static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
     internal static readonly IBrush Accent = Brush.Parse("#E6A70A");
@@ -51,6 +51,8 @@ public sealed class DutyPage : SettingsPageBase
     public DutyPage()
     {
         var p = Plugin.Current;
+        temporary=p.Temporary.ToDictionary(x=>x.Key,x=>string.Join("、",x.Value));
+        lunar.IsChecked=holidayLunar.IsChecked=p.ShowLunar;
         weekly = [..p.Weekly]; off = [..p.Off]; on = [..p.On];
         roster.Text = string.Join("\n",p.Names);
         count.Text = p.Count.ToString();
@@ -66,8 +68,8 @@ public sealed class DutyPage : SettingsPageBase
         footer.Children.Add(status);
         Grid.SetColumn(save,1); footer.Children.Add(save);
         var tabs = new TabControl { ItemsSource = new[] {
-            Tab("每日轮换", MainTab()), Tab("休息日", CalendarTab()),
-            Tab("节假日", holidays), Tab("提醒", NoticeTab())
+            Tab("每日轮换", MainTab()), Tab("日期", CalendarTab()),
+            Tab("节假日", HolidayTab()), Tab("提醒", NoticeTab())
         }};
         var root = new Grid { RowDefinitions = new("*,Auto"), Margin = new Thickness(14,4,16,10) };
         Grid.SetRow(footer,1);
@@ -213,6 +215,7 @@ public sealed class DutyPage : SettingsPageBase
         }
         var plan = new Plan {
             Indices=anchors,
+            ShowLunar=lunar.IsChecked==true, Temporary=TemporaryNames(),
             Names=Roster.Parse(roster.Text??""), Count=n, Start=DateOnly.FromDateTime(date),
             Weekly=[..weekly], Off=[..off], On=[..on], Enabled=withTimes && enabled.IsChecked==true,
             Times=withTimes ? Plan.ParseTimes(times.Text??"") : []
@@ -233,7 +236,8 @@ public sealed class DutyPage : SettingsPageBase
     }
     string Fields() => System.Text.Json.JsonSerializer.Serialize(new {
         names=roster.Text, number=count.Text, date=start.SelectedDate?.Date, reminders=enabled.IsChecked,
-        time=times.Text, days=weekly.Order(), rest=off.Order(), work=on.Order(), positions=indices.OrderBy(x=>x.Key)
+        time=times.Text, days=weekly.Order(), rest=off.Order(), work=on.Order(), positions=indices.OrderBy(x=>x.Key),
+        lunar=lunar.IsChecked, temporary=temporary.OrderBy(x=>x.Key)
     });
     void Remember(string message)
     {
@@ -269,14 +273,16 @@ public sealed class DutyPage : SettingsPageBase
             summary.Text=names.Length==0 ? "支持 .xlsx 首张表、UTF-8 文本和 CSV。多列时请保留「姓名」表头。" :
                 $"共 {names.Length} 人"+(dup.Length>0 ? "  ·  重名已保留，请核对 "+string.Join("、",dup) : "  ·  已按输入顺序排列");
             var p=Draft(false);
+            UpdateDay(p);
             var first=SelectedDay;
             var next=first<p.Start ? p.Start : first;
             while (p.Rest(next)) next=next.AddDays(1);
             var position=p.FirstIndex(next);
-            index.Watermark=position.ToString();
+            index.Watermark=position>0 ? position.ToString() : "顺延";
             var reason=first<p.Start ? "尚未开始" : first<next ? "休息" : first==Today ? "今天" : $"{first:M月d日}";
             var when=first<next ? $"{reason}，{next:M月d日}" : reason;
-            indexHint.Text=$"{when} · 第 {position} 位起  {p.Label(next)}";
+            indexHint.Text=position>0 ? $"{when} · 第 {position} 位起  {p.Label(next)}"
+                : $"{when} · {p.Label(next)}，索引顺延至正常轮班";
             if (first<p.Start && indices.ContainsKey(first))
                 indexHint.Text="该日期早于起始日，索引不生效。"+indexHint.Text;
             else if (first<next && indices.Keys.Any(x=>first<x && x<=next))
@@ -296,7 +302,7 @@ public sealed class DutyPage : SettingsPageBase
                     CornerRadius=new CornerRadius(5), Background=restDay ? Accent : null });
             }
         }
-        catch(Exception e) { indexHint.Text=e.Message; preview.Children.Add(Note(e.Message)); }
+        catch(Exception e) { indexHint.Text=e.Message; dayNames.Text=e.Message; following.Text=""; preview.Children.Add(Note(e.Message)); }
     }
 
     static Border RestChoice(CheckBox check)
@@ -316,92 +322,4 @@ public sealed class DutyPage : SettingsPageBase
         check.IsCheckedChanged+=(_,_)=>Paint();
         return box;
     }
-
-    Control CalendarTab()
-    {
-        var days=new WrapPanel();
-        for(int i=0;i<7;i++)
-        {
-            var day=(DayOfWeek)((i+1)%7);
-            var check=new CheckBox { Content="周"+Week[i], IsChecked=weekly.Contains(day) };
-            check.IsCheckedChanged += (_,_) =>
-            {
-                if(check.IsChecked==true) weekly.Add(day); else weekly.Remove(day);
-                Redraw();
-            };
-            days.Children.Add(RestChoice(check));
-        }
-        return Col(10,Txt("每周固定休息",16,true),days,
-            Note("点日期切换休息或值日，再点一次恢复每周规则。「休」不排班，「补」照常排班。"),
-            month,exceptions);
-    }
-    void Redraw()
-    {
-        DrawMonth(); DrawHolidays(); Update();
-    }
-    void SetDay(DateOnly d, bool rest)
-    {
-        off.Remove(d); on.Remove(d);
-        if (rest) off.Add(d);
-        else if (weekly.Contains(d.DayOfWeek)) on.Add(d);
-    }
-    void DrawMonth()
-    {
-        month.Children.Clear();
-        void Shift(int n) { viewed=viewed.AddMonths(n); DrawMonth(); }
-        month.Children.Add(Row(Btn("上月",()=>Shift(-1)),Txt(viewed.ToString("yyyy 年 M 月"),16,true),
-            Btn("下月",()=>Shift(1)),Btn("本月",()=>{ viewed=new(Today.Year,Today.Month,1); DrawMonth(); })));
-        var grid=new UniformGrid { Columns=7 };
-        foreach(var w in Week) grid.Children.Add(new TextBlock { Text=w, HorizontalAlignment=Center, Margin=new Thickness(4) });
-        for(int j=0;j<((int)viewed.DayOfWeek+6)%7;j++) grid.Children.Add(new Border());
-        for(int i=0;i<DateTime.DaysInMonth(viewed.Year,viewed.Month);i++)
-        {
-            var d=viewed.AddDays(i);
-            var rest=off.Contains(d) || (weekly.Contains(d.DayOfWeek) && !on.Contains(d));
-            var custom=off.Contains(d) || on.Contains(d);
-            var b=Btn($"{d.Day}"+(rest ? " 休" : on.Contains(d) ? " 补" : ""),()=>
-            {
-                if(custom) { off.Remove(d); on.Remove(d); }
-                else SetDay(d,!rest);
-                Redraw();
-            });
-            b.HorizontalAlignment=HorizontalAlignment.Stretch; b.HorizontalContentAlignment=Center;
-            b.Padding=new Thickness(0,7); b.Margin=new Thickness(2); b.FontSize=13; b.MinWidth=0;
-            if(rest) { b.Background=Accent; b.Foreground=Ink; }
-            if(custom) b.FontWeight=FontWeight.Bold;
-            if(d==Today) { b.BorderBrush=rest ? Ink : Accent; b.BorderThickness=new Thickness(2); }
-            grid.Children.Add(b);
-        }
-        month.Children.Add(grid);
-        exceptions.Text=$"金色底为休息日。单独指定休息 {off.Count} 天，补课 {on.Count} 天。单日设置优先。";
-    }
-    void DrawHolidays()
-    {
-        syncing=true;
-        holidays.Children.Clear();
-        holidays.Children.Add(Row(Txt("选择实际放假的日期",16,true),
-            Btn("2026 年",()=>{ year=2026; DrawHolidays(); }),Btn("2027 年",()=>{ year=2027; DrawHolidays(); })));
-        holidays.Children.Add(Note($"{year} 年 · 按国务院办公厅公布的放假调休日期列出。勾选为休息，取消勾选为上课。每周固定休息日已勾选，可取消以安排补课。"));
-        foreach(var h in Holidays.Ranges.Where(x=>x.Year==year))
-        {
-            var dates=new WrapPanel();
-            for(int i=h.From;i<=h.To;i++)
-            {
-                var d=new DateOnly(year,h.Month,i);
-                var check=new CheckBox { Content=$"{d.Month}/{d.Day} 周{Week[((int)d.DayOfWeek+6)%7]}",
-                    IsChecked=off.Contains(d) || weekly.Contains(d.DayOfWeek) && !on.Contains(d) };
-                check.IsCheckedChanged += (_,_) =>
-                {
-                    if (syncing) return;
-                    SetDay(d,check.IsChecked==true);
-                    DrawMonth(); Update();
-                };
-                dates.Children.Add(RestChoice(check));
-            }
-            holidays.Children.Add(Card(Txt(h.Name,15,true),dates));
-        }
-        syncing=false;
-    }
 }
-
-
