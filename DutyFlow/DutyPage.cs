@@ -21,8 +21,9 @@ public sealed partial class DutyPage : SettingsPageBase
     readonly TextBox count = new() { Width = 60, MaxLength = 4 };
     readonly CalendarDatePicker indexDate = new() { SelectedDateFormat = CalendarDatePickerFormat.Custom,
         CustomDateFormatString = "yyyy-MM-dd", Width = 148 };
-    readonly TextBox index = new() { Width=64, MaxLength=4, Watermark="自动" };
-    readonly TextBlock indexHint = Txt("",14,true);
+    readonly TextBox index = new() { Width=84, MaxLength=4, Watermark="自动",FontSize=20,FontWeight=FontWeight.SemiBold,
+        TextAlignment=TextAlignment.Center, VerticalContentAlignment=VerticalAlignment.Center, Height=40,Padding=new Thickness(4) };
+    readonly TextBlock indexHint = Txt("",19,true);
     readonly TextBlock anchorNote = Note("");
     readonly Button jumpToAnchor;
     DateOnly? anchorDay;
@@ -47,6 +48,7 @@ public sealed partial class DutyPage : SettingsPageBase
     bool syncing;
     string savedFields = "";
     string savedMessage = "";
+    string savedOtherFields = "";
 
     public DutyPage()
     {
@@ -156,9 +158,7 @@ public sealed partial class DutyPage : SettingsPageBase
         Update();
     }
     Control MainTab() => Col(12,
-        Card(Row(Txt("值日索引",16,true),indexDate,Btn("今天",()=>indexDate.SelectedDate=DateTime.Today)),
-            Row(Txt("从名单第"),index,Txt("位开始"),Btn("恢复自动",ClearIndex),jumpToAnchor),
-            indexHint,anchorNote),
+        IndexCard(),
         Row(Txt("班级名单",16,true),Btn("编辑名单",EditRoster),Btn("导入文件",Import)),
         summary,
         Row(Txt("每天"),count,Txt("人"),Txt("起始日"),start),
@@ -221,6 +221,8 @@ public sealed partial class DutyPage : SettingsPageBase
         {
             if (!int.TryParse(anchorText,out int position)) throw new FormatException("索引请填写正整数。");
             anchor=new DutyIndex(d,position);
+            if (d<DateOnly.FromDateTime(date) && anchor!=Plugin.Current.Anchor)
+                throw new FormatException("生效日期不能早于起始日，请调整日期或恢复自动。");
         }
         var plan = new Plan {
             Anchor=anchor,
@@ -238,36 +240,40 @@ public sealed partial class DutyPage : SettingsPageBase
         try
         {
             var p=Draft(true);
+            bool changed=Plugin.Current.Anchor!=p.Anchor;
             Plugin.Save(p);
+            anchorText=p.Anchor?.Position.ToString()??"";
+            loadingIndex=true;
+            index.Text=anchorDay==SelectedDay ? anchorText : "";
+            loadingIndex=false;
             Update();
-            Remember($"已保存 · {p.Names.Length} 人 · 每天 {p.Count} 人"+(p.Enabled ? $" · {p.Times.Length} 次提醒" : ""));
+            string message=$"已保存 · {p.Names.Length} 人 · 每天 {p.Count} 人"+(p.Enabled ? $" · {p.Times.Length} 次提醒" : "");
+            if (changed) message=p.Anchor is { } a ? $"索引已保存 · {a.Date:M月d日} 从第 {a.Position} 位开始" : "已恢复自动轮换";
+            Remember(message);
         }
         catch(Exception e) { status.Text=e.Message; }
     }
-    string Fields() => System.Text.Json.JsonSerializer.Serialize(new {
+    string Fields(bool includeIndex=true) => System.Text.Json.JsonSerializer.Serialize(new {
         names=roster, number=count.Text, date=start.SelectedDate?.Date, reminders=enabled.IsChecked,
-        time=times.Text, days=weekly.Order(), rest=off.Order(), work=on.Order(), anchorDay,anchorText,
+        time=times.Text, days=weekly.Order(), rest=off.Order(), work=on.Order(), anchorDay=includeIndex ? anchorDay : null,anchorText=includeIndex ? anchorText : "",
         lunar=lunar.IsChecked, temporary=temporary.OrderBy(x=>x.Key)
     });
     void Remember(string message)
     {
         savedFields=Fields();
+        savedOtherFields=Fields(false);
         status.Text=savedMessage=message;
     }
-    void Dirty() => status.Text=Fields()==savedFields ? savedMessage : "有修改，请保存后生效";
+    void Dirty()
+    {
+        status.Text=Fields()==savedFields ? savedMessage : "有修改，请保存后生效";
+        if (saveIndex.IsVisible) saveIndex.Content=Fields(false)==savedOtherFields ? "保存索引" : "保存全部更改";
+    }
     void Update()
     {
+        UpdateIndexState();
         Dirty();
         preview.Children.Clear();
-        index.Watermark="自动";
-        jumpToAnchor.IsVisible=anchorDay!=null && anchorDay!=SelectedDay;
-        string old=Plugin.Current.Anchor is { } prev && prev.Date!=anchorDay
-            ? $"保存后替换 {prev.Date:yyyy-MM-dd} 的索引，之前的排班也可能变化。" : "";
-        anchorNote.Text=anchorDay is DateOnly a
-            ? $"唯一索引  {a:yyyy-MM-dd} · 第 {anchorText} 位。"+old
-            : Plugin.Current.Anchor==null ? "只保留一个日期索引。选择新日期并填入序号可替换。" : "保存后清除原索引，按起始日自动轮换。";
-        if (anchorDay is DateOnly day && start.SelectedDate is DateTime begin && day<DateOnly.FromDateTime(begin))
-            anchorNote.Text+=" 该索引早于起始日，不生效。";
         var rest = string.Join("、", Enumerable.Range(0,7).Where(i=>weekly.Contains((DayOfWeek)((i+1)%7))).Select(i=>"周"+Week[i]));
         rule.Text = (rest.Length==0 ? "每周七天都排班" : "每周"+rest+"休息")+
             (off.Count+on.Count>0 ? $"，另有 {off.Count+on.Count} 个指定日期" : "")+
@@ -283,17 +289,8 @@ public sealed partial class DutyPage : SettingsPageBase
             RefreshMonthNames(p);
             UpdateDay(p);
             var first=SelectedDay;
-            var next=first<p.Start ? p.Start : first;
-            while (p.Rest(next)) next=next.AddDays(1);
-            var position=p.FirstIndex(next);
-            index.Watermark=position>0 ? position.ToString() : "顺延";
-            var reason=first<p.Start ? "尚未开始" : first<next ? "休息" : first==Today ? "今天" : $"{first:M月d日}";
-            var when=first<next ? $"{reason}，{next:M月d日}" : reason;
-            indexHint.Text=position>0 ? $"{when} · 第 {position} 位起  {p.Label(next)}"
-                : $"{when} · {p.Label(next)}，索引顺延至正常轮班";
-            if (first<next && anchorDay is DateOnly active && first<active && active<=next)
-                indexHint.Text+="（已按后续指定索引排班）";
-            for(int i=0;i<7;i++)
+            PreviewIndex(p);
+            for(int i=0;i<7 && i<=DateOnly.MaxValue.DayNumber-first.DayNumber;i++)
             {
                 var d=first.AddDays(i);
                 var row=new Grid { ColumnDefinitions=new("106,*") };
@@ -308,7 +305,7 @@ public sealed partial class DutyPage : SettingsPageBase
                     CornerRadius=new CornerRadius(5), Background=restDay ? Accent : null });
             }
         }
-        catch(Exception e) { RefreshMonthNames(null); indexHint.Text=e.Message; dayNames.Text=e.Message; following.Text=""; preview.Children.Add(Note(e.Message)); }
+        catch(Exception e) { RefreshMonthNames(null); saveIndex.IsEnabled=false; indexHint.Text=e.Message; dayNames.Text=e.Message; following.Text=""; preview.Children.Add(Note(e.Message)); }
     }
 
     static Border RestChoice(CheckBox check)

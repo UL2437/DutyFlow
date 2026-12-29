@@ -1,3 +1,4 @@
+using Avalonia.Controls.Documents;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -21,16 +22,24 @@ internal static class DutyView
         {
             bool fill=line.Rest || options.Highlight==HighlightMode.All;
             var row=new StackPanel { Orientation=Orientation.Horizontal, Spacing=7, HorizontalAlignment=HorizontalAlignment.Left };
-            if (line.Title.Length>0)
-                row.Children.Add(Part(line.Title,!fill && options.Highlight==HighlightMode.Label,false));
-            row.Children.Add(Part(line.Text,false,options.Bold));
+            if (line.Header.Count>0)
+                row.Children.Add(Part(line.Header,true));
+            row.Children.Add(Part(line.Body,false));
             panel.Children.Add(fill ? Badge(row) : row);
 
-            Control Part(string text,bool accent,bool bold)
+            Control Part(List<DisplayPart> parts,bool header)
             {
-                var block=new TextBlock { Text=text, VerticalAlignment=VerticalAlignment.Center };
-                if (bold) block.FontWeight=FontWeight.Bold;
-                if (options.Size>0) block.FontSize=Math.Clamp(options.Size,10,48);
+                bool accent=header && !fill && options.Highlight==HighlightMode.Label;
+                var block=new TextBlock { VerticalAlignment=VerticalAlignment.Center };
+                if (!header && options.Bold) block.FontWeight=FontWeight.Bold;
+                foreach (var part in parts)
+                {
+                    var text=header && block.Inlines!.Count>0 ? " "+part.Text : part.Text;
+                    var run=new Run(text);
+                    var size=options.ResolveSize(part.Kind,line.Next);
+                    if (size>0) run.FontSize=size;
+                    block.Inlines!.Add(run);
+                }
                 if (fill || accent) block.Foreground=DutyPage.Ink;
                 return accent ? Badge(block) : block;
             }
@@ -131,8 +140,6 @@ public sealed class DutyComponentEditor : ComponentBase<DutyComponentSettings>
         Entry("休息提示",s.RestText,t=>Current with { RestText=t },"今日免值日");
         Entry("姓名分隔符",s.Separator,t=>Current with { Separator=t },"留空不分隔");
         Choice("金色高亮",["仅休息提示","标题和休息提示","整行高亮"],(int)s.Highlight,i=>Current with { Highlight=(HighlightMode)i });
-        int[] sizes=[0,12,14,16,18,20,22,24,28,32,36,40,48];
-        Choice("字号",sizes.Select(n=>n==0 ? "跟随主界面" : n.ToString()).ToArray(),Array.IndexOf(sizes,s.Size),i=>Current with { Size=sizes[i] });
         var toggles=new WrapPanel();
         void Toggle(string title,bool value,Func<bool,DisplayOptions> edit)
         {
@@ -145,9 +152,59 @@ public sealed class DutyComponentEditor : ComponentBase<DutyComponentSettings>
         Toggle("显示今天日期",s.ShowDate,x=>Current with { ShowDate=x });
         Toggle("今天和下次分两行",s.TwoLines,x=>Current with { TwoLines=x });
         fields.Children.Add(toggles);
+        BuildSizes(s);
         fields.Children.Add(new TextBlock { Text="仅调整此组件。下次值日会跳过休息日，自动采用已指定的索引。仅显示下次时，休息提示不单独显示。",
             FontSize=13, TextWrapping=TextWrapping.Wrap, Opacity=.75 });
         Preview();
+    }
+
+    void BuildSizes(DisplayOptions s)
+    {
+        var reset=new Button { Content="清除单项设置", Padding=new Thickness(9,5) };
+        reset.Click+=(_,_)=>{ Model.Options=Current with { TodaySizes=new(),NextSizes=new(),RestSize=0,MessageSize=0 }; Build(); };
+        var title=new Grid { ColumnDefinitions=new("*,Auto"),Margin=new Thickness(0,6,0,0) };
+        title.Children.Add(new TextBlock { Text="独立字号",FontSize=16,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center });
+        Grid.SetColumn(reset,1); title.Children.Add(reset);
+        fields.Children.Add(title);
+        ComboBox Sizes(int value,Action<int> change,string hint="继承")
+        {
+            var sizes=new ComboBox { HorizontalAlignment=HorizontalAlignment.Stretch, MinWidth=0,
+                MaxDropDownHeight=235, ItemsSource=new[] {hint}.Concat(Enumerable.Range(10,39).Select(x=>x.ToString())).ToArray(),
+                SelectedIndex=value<=0 ? 0 : Math.Clamp(value,10,48)-9 };
+            sizes.SelectionChanged+=(_,_)=>{
+                if(sizes.SelectedIndex>=0) change(sizes.SelectedIndex==0 ? 0 : sizes.SelectedIndex+9);
+            };
+            return sizes;
+        }
+        Field("基础字号",Sizes(s.Size,n=>Model.Options=Current with { Size=n },"跟随主界面"));
+        Field("休息提示",Sizes(s.RestSize,n=>Model.Options=Current with { RestSize=n }));
+        Field("状态提示",Sizes(s.MessageSize,n=>Model.Options=Current with { MessageSize=n }));
+        var table=new Grid { ColumnDefinitions=new("84,*,*") };
+        int r=0;
+        void Cells(string label,Control today,Control next)
+        {
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Control[] cells=[new TextBlock { Text=label,VerticalAlignment=VerticalAlignment.Center },today,next];
+            for(int c=0;c<3;c++)
+            {
+                var cell=cells[c];
+                cell.Margin=new Thickness(4,3,4,3);
+                Grid.SetColumn(cell,c); Grid.SetRow(cell,r); table.Children.Add(cell);
+            }
+            r++;
+        }
+        Cells("元素",new TextBlock { Text="今天",FontWeight=FontWeight.SemiBold },new TextBlock { Text="下次",FontWeight=FontWeight.SemiBold });
+        void Pair(string label,PartKind kind,Func<LineSizes,int,LineSizes> edit) =>
+            Cells(label,Sizes(s.TodaySizes.For(kind),n=>Model.Options=Current with { TodaySizes=edit(Current.TodaySizes,n) }),
+                Sizes(s.NextSizes.For(kind),n=>Model.Options=Current with { NextSizes=edit(Current.NextSizes,n) }));
+        Pair("姓名",PartKind.Name,(x,n)=>x with { Name=n });
+        Pair("标题",PartKind.Title,(x,n)=>x with { Title=n });
+        Pair("日期",PartKind.Date,(x,n)=>x with { Date=n });
+        Pair("名单序号",PartKind.Index,(x,n)=>x with { Index=n });
+        Pair("分隔符",PartKind.Separator,(x,n)=>x with { Separator=n });
+        Pair("临时标记",PartKind.Temporary,(x,n)=>x with { Temporary=n });
+        fields.Children.Add(table);
+        fields.Children.Add(new TextBlock { Text="「继承」沿用基础字号。「状态提示」用于未导入名单或还未开始轮换的情况。", FontSize=13,TextWrapping=TextWrapping.Wrap,Opacity=.75 });
     }
 
     void Choice(string label,string[] values,int selected,Func<int,DisplayOptions> edit)

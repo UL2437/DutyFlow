@@ -58,6 +58,17 @@ public sealed record Plan
         return result;
     }
 
+    public DateOnly? NextRotation(DateOnly from)
+    {
+        var day=from<Start ? Start : from;
+        while (Rest(day) || IsTemporary(day))
+        {
+            if(day==DateOnly.MaxValue) return null;
+            day=day.AddDays(1);
+        }
+        return day;
+    }
+
     public int FirstIndex(DateOnly d)
     {
         if (Names.Length == 0 || d < Start || Rest(d) || IsTemporary(d)) return 0;
